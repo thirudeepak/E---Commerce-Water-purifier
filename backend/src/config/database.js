@@ -28,7 +28,14 @@ export async function ensureDatabaseExists() {
       host: env.DB_HOST,
       port: env.DB_PORT,
       user: env.DB_USER,
-      password: env.DB_PASSWORD
+      password: env.DB_PASSWORD,
+      database: env.DB_NAME,
+
+      ssl: {
+        ca: process.env.DB_CA_CERT.replace(/\\n/g, "\n"),
+        rejectUnauthorized: true
+      }
+
     });
 
     console.log(`[DB Preflight] Checking if database "${safeDbName}" exists...`);
@@ -69,7 +76,7 @@ export const sequelize = new Sequelize(
     host: env.DB_HOST,
     port: env.DB_PORT,
     dialect: 'mysql',
-    logging : false,
+    logging: false,
     pool: {
       max: 15,
       min: 0,
