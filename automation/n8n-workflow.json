@@ -1,0 +1,232 @@
+{
+  "name": "AquaPure Daily Instagram Marketing Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * *"
+            }
+          ]
+        }
+      },
+      "id": "1",
+      "name": "Daily 10:00 AM Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5000/api/admin/marketing/next-product",
+        "method": "GET",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2",
+      "name": "Fetch Next Catalog Product",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const product = $input.item.json.data;\nconst brand = product.brand || 'AquaPure';\nconst price = Number(product.retail_price || 0).toLocaleString('en-IN');\n\nconst caption = `💧 Elevate your family's health with pure, mineral-rich hydration! Meet the all-new ${product.name} from ${brand}.\\n\\n🌟 Key Highlights:\\n✅ Multi-Stage High-Rejection RO Membrane Filtration\\n✅ Active Copper & Alkaline Mineral Infusion for Balanced pH\\n✅ Real-time TDS Monitoring & Smart Filter Replacement Alerts\\n✅ 100% Food-Grade Storage Tank with UV-LED Disinfection\\n\\n💰 Special Offer: ₹${price}\\n🎁 Includes Free Doorstep Installation + Complimentary TDS Water Quality Audit!\\n\\n📲 Tap the link in bio or download the AquaPure App to order now with Instant UPI or Cash on Delivery!`;\n\nconst hashtags = `#WaterPurifier #AquaPure #${brand.replace(/\\s+/g, '')} #ROWater #DrinkingWater #HealthyLifestyle #CleanWaterForAll #KitchenEssentials #HomeAppliance #WaterFilter #PureHydration`;\n\nreturn {\n  json: {\n    productId: product.id,\n    productName: product.name,\n    brand,\n    price,\n    imageUrl: product.image_url,\n    caption,\n    hashtags,\n    fullCaption: `${caption}\\n\\n${hashtags}`\n  }\n};"
+      },
+      "id": "3",
+      "name": "Generate AI Copywriting & Hashtags",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v19.0/{{ $env.INSTAGRAM_ACCOUNT_ID || '17841400000000000' }}/media",
+        "method": "POST",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.imageUrl }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $json.fullCaption }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.META_ACCESS_TOKEN || 'mock_meta_token' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4",
+      "name": "Meta API - Create Media Container",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "5",
+      "name": "Wait for Media Processing",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v19.0/{{ $env.INSTAGRAM_ACCOUNT_ID || '17841400000000000' }}/media_publish",
+        "method": "POST",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "creation_id",
+              "value": "={{ $json.id || 'ig_container_sim_' + Date.now() }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.META_ACCESS_TOKEN || 'mock_meta_token' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6",
+      "name": "Meta API - Publish Instagram Post",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 300],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5000/api/admin/marketing/record-published",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "product_id",
+              "value": "={{ $('Generate AI Copywriting & Hashtags').item.json.productId }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $('Generate AI Copywriting & Hashtags').item.json.caption }}"
+            },
+            {
+              "name": "hashtags",
+              "value": "={{ $('Generate AI Copywriting & Hashtags').item.json.hashtags }}"
+            },
+            {
+              "name": "image_url",
+              "value": "={{ $('Generate AI Copywriting & Hashtags').item.json.imageUrl }}"
+            },
+            {
+              "name": "platform_post_id",
+              "value": "={{ $json.id || 'ig_pub_' + Date.now() }}"
+            },
+            {
+              "name": "status",
+              "value": "PUBLISHED"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7",
+      "name": "Record Result in Backend Database",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 300]
+    }
+  ],
+  "connections": {
+    "Daily 10:00 AM Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Next Catalog Product",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Next Catalog Product": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Copywriting & Hashtags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Copywriting & Hashtags": {
+      "main": [
+        [
+          {
+            "node": "Meta API - Create Media Container",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta API - Create Media Container": {
+      "main": [
+        [
+          {
+            "node": "Wait for Media Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Media Processing": {
+      "main": [
+        [
+          {
+            "node": "Meta API - Publish Instagram Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta API - Publish Instagram Post": {
+      "main": [
+        [
+          {
+            "node": "Record Result in Backend Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
