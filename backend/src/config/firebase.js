@@ -29,12 +29,27 @@ function initializeFirebase() {
     }
   }
 
-  // 2. Check if service account file exists at configured path
-  const resolvedPath = path.isAbsolute(env.FIREBASE_SERVICE_ACCOUNT_PATH)
-    ? env.FIREBASE_SERVICE_ACCOUNT_PATH
-    : path.resolve(__dirname, '../../', env.FIREBASE_SERVICE_ACCOUNT_PATH);
+  // 2. Check candidate paths for the service account file
+  const candidatePaths = [
+    env.FIREBASE_SERVICE_ACCOUNT_PATH && path.isAbsolute(env.FIREBASE_SERVICE_ACCOUNT_PATH)
+      ? env.FIREBASE_SERVICE_ACCOUNT_PATH
+      : null,
+    env.FIREBASE_SERVICE_ACCOUNT_PATH
+      ? path.resolve(__dirname, '../../', env.FIREBASE_SERVICE_ACCOUNT_PATH)
+      : null,
+    path.resolve(__dirname, '../../secrets/firebase-admin.json'),
+    path.resolve(__dirname, '../../../secrets/firebase-admin.json'),
+    env.FIREBASE_SERVICE_ACCOUNT_PATH
+      ? path.resolve(process.cwd(), env.FIREBASE_SERVICE_ACCOUNT_PATH)
+      : null,
+    path.resolve(process.cwd(), 'secrets/firebase-admin.json'),
+    path.resolve(process.cwd(), 'backend/secrets/firebase-admin.json'),
+    process.env.GOOGLE_APPLICATION_CREDENTIALS || null
+  ].filter(Boolean);
 
-  if (fs.existsSync(resolvedPath)) {
+  const resolvedPath = candidatePaths.find(candidate => fs.existsSync(candidate));
+
+  if (resolvedPath) {
     try {
       const serviceAccount = JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
       firebaseApp = admin.initializeApp({

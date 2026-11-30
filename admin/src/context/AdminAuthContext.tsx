@@ -50,7 +50,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         '/auth/sync',
         {
           name: 'Master Administrator',
-          role: 'ADMIN'
+          role: 'ADMIN',
+          email: email || 'admin@waterpurifier.com'
         },
         {
           headers: { Authorization: `Bearer ${devAdminToken}` }

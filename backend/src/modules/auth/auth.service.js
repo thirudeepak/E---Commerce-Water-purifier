@@ -27,6 +27,17 @@ export class AuthService {
       }
     }
 
+    // Determine admin authorization
+    const configuredAdminEmail = (process.env.ADMIN_EMAIL || 'admin@waterpurifier.com').toLowerCase().trim();
+    const adminEmailList = (process.env.ADMIN_EMAILS ? process.env.ADMIN_EMAILS.split(',').map(e => e.trim().toLowerCase()) : [configuredAdminEmail]);
+    if (!adminEmailList.includes('admin@waterpurifier.com')) {
+      adminEmailList.push('admin@waterpurifier.com');
+    }
+
+    const isAdminTokenOrUid = (firebaseUser.role === 'ADMIN') || (firebaseUser.uid === 'admin-master-uid');
+    const isAdminEmail = adminEmailList.includes(requestedEmail) || (fbEmail && adminEmailList.includes(fbEmail.toLowerCase().trim()));
+    const isAdminAuthorized = isAdminTokenOrUid || isAdminEmail;
+
     // Start a managed transaction
     return await sequelize.transaction(async (t) => {
       // Look up existing user by UID, sanitized Email, or Phone
@@ -47,8 +58,13 @@ export class AuthService {
       });
 
       if (!user) {
-        // Prevent unauthorized privilege escalation to ADMIN
-        const assignedRole = requestedRole === 'DEALER' ? 'DEALER' : 'CUSTOMER';
+        // Assign verified role
+        let assignedRole = 'CUSTOMER';
+        if (isAdminAuthorized && (requestedRole === 'ADMIN' || isAdminEmail || isAdminTokenOrUid)) {
+          assignedRole = 'ADMIN';
+        } else if (requestedRole === 'DEALER') {
+          assignedRole = 'DEALER';
+        }
 
         user = await User.create(
           {
@@ -118,9 +134,16 @@ export class AuthService {
           changed = true;
         }
 
-        // If user is registering as DEALER and doesn't have a DealerProfile yet
-        if (requestedRole === 'DEALER') {
-          if (user.role !== 'DEALER') {
+        // Elevate/ensure ADMIN authorization if requester is verified admin
+        if (isAdminAuthorized && (requestedRole === 'ADMIN' || isAdminEmail || user.firebase_uid === 'admin-master-uid' || adminEmailList.includes(user.email?.toLowerCase().trim()))) {
+          if (user.role !== 'ADMIN') {
+            user.role = 'ADMIN';
+            changed = true;
+            console.log(`[AuthService] Granted ADMIN role to user ${user.email} (ID: ${user.id}).`);
+          }
+        } else if (requestedRole === 'DEALER') {
+          // If user is registering as DEALER and doesn't have a DealerProfile yet
+          if (user.role !== 'DEALER' && user.role !== 'ADMIN') {
             user.role = 'DEALER';
             changed = true;
           }

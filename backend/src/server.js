@@ -3,6 +3,7 @@ import app from './app.js';
 import { env } from './config/env.js';
 import { ensureDatabaseExists, verifyConnection } from './config/database.js';
 import { initializeSchema } from './models/index.js';
+import { ensureAdminSeed } from './scripts/seedAdmin.js';
 
 let server = null;
 
@@ -24,7 +25,10 @@ async function startServer() {
     // 3. Initialize models, associations, and perform controlled non-destructive sync
     await initializeSchema();
 
-    // 4. Start HTTP Server
+    // 4. Ensure master admin account is seeded and authorized
+    await ensureAdminSeed();
+
+    // 5. Start HTTP Server
     server = http.createServer(app);
     server.listen(env.PORT, '0.0.0.0', () => {
       console.log('====================================================');

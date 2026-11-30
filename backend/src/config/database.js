@@ -24,19 +24,21 @@ export async function ensureDatabaseExists() {
 
   try {
     console.log(`[DB Preflight] Connecting to MySQL server at ${env.DB_HOST}:${env.DB_PORT} as user "${env.DB_USER}"...`);
-    tempConnection = await mysql.createConnection({
+    const connectionConfig = {
       host: env.DB_HOST,
       port: env.DB_PORT,
       user: env.DB_USER,
-      password: env.DB_PASSWORD,
-      database: env.DB_NAME,
+      password: env.DB_PASSWORD
+    };
 
-      ssl: {
+    if (process.env.DB_CA_CERT) {
+      connectionConfig.ssl = {
         ca: process.env.DB_CA_CERT.replace(/\\n/g, "\n"),
         rejectUnauthorized: true
-      }
+      };
+    }
 
-    });
+    tempConnection = await mysql.createConnection(connectionConfig);
 
     console.log(`[DB Preflight] Checking if database "${safeDbName}" exists...`);
     const [rows] = await tempConnection.query(
@@ -83,6 +85,14 @@ export const sequelize = new Sequelize(
       acquire: 30000,
       idle: 10000
     },
+    ...(process.env.DB_CA_CERT ? {
+      dialectOptions: {
+        ssl: {
+          ca: process.env.DB_CA_CERT.replace(/\\n/g, "\n"),
+          rejectUnauthorized: true
+        }
+      }
+    } : {}),
     define: {
       underscored: true,
       timestamps: true,

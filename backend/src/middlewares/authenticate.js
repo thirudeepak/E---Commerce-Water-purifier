@@ -98,7 +98,7 @@ export async function authenticate(req, res, next) {
       // User exists in Firebase but has not synced with MySQL
       // Attach decoded token so /api/auth/sync can create the record
       req.firebaseUser = decodedToken;
-      if (req.path === '/sync' || req.path === '/api/auth/sync') {
+      if (req.path === '/sync' || req.path === '/api/auth/sync' || req.originalUrl?.includes('/auth/sync')) {
         return next();
       }
       return res.status(404).json({
