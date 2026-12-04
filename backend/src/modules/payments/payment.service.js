@@ -1,6 +1,10 @@
 import {
   sequelize,
   Order,
+  OrderItem,
+  Product,
+  ProductImage,
+  Address,
   Payment,
   OrderStatusHistory
 } from '../../models/index.js';
@@ -83,7 +87,7 @@ export class PaymentService {
     }
 
     // 2. Transactionally update Order and Payment in MySQL
-    return await sequelize.transaction(async (t) => {
+    const txResult = await sequelize.transaction(async (t) => {
       const order = await Order.findOne({
         where: { id: order_id, user_id: userId },
         transaction: t,
@@ -94,7 +98,7 @@ export class PaymentService {
 
       // Idempotency check: if already confirmed, return success
       if (order.payment_status === 'PAID') {
-        return { success: true, message: 'Payment already processed', order };
+        return { alreadyProcessed: true, order };
       }
 
       // Update Order
@@ -138,17 +142,63 @@ export class PaymentService {
 
       console.log(`[PaymentService] Order #${order.order_number} confirmed with payment ${razorpay_payment_id}`);
 
-      // Async notification dispatch
-      NotificationDispatcher.dispatch({
-        userId,
-        title: `Payment Confirmed #${order.order_number}`,
-        message: `Your payment of ₹${order.total_amount} was successfully verified via Razorpay. Your order is now confirmed!`,
-        type: 'ORDER',
-        referenceId: order.id,
-        orderContext: order
-      });
-
-      return { success: true, message: 'Payment verified and order confirmed', order };
+      return { alreadyProcessed: false, order };
     });
+
+    if (txResult.alreadyProcessed) {
+      return { success: true, message: 'Payment already processed', order: txResult.order };
+    }
+
+    // 3. Reload full order details (items + product images, shipping address, payments) after commit and dispatch confirmation email
+    const fullOrder = await Order.findByPk(txResult.order.id, {
+      include: [
+        {
+          model: OrderItem,
+          as: 'items',
+          include: [
+            {
+              model: Product,
+              as: 'product',
+              attributes: ['id', 'name', 'image_url'],
+              include: [{ model: ProductImage, as: 'images', attributes: ['image_url', 'sort_order'] }]
+            }
+          ]
+        },
+        { model: Address, as: 'shipping_address' },
+        { model: Payment, as: 'payments' }
+      ]
+    });
+
+    const orderContext = fullOrder ? fullOrder.toJSON() : txResult.order.toJSON();
+    orderContext.razorpay_payment_id = razorpay_payment_id;
+    orderContext.razorpay_order_id = razorpay_order_id;
+    orderContext.payment_provider = 'RAZORPAY';
+    orderContext.payment_details = {
+      provider: 'RAZORPAY',
+      method_label: 'Razorpay Online Payment',
+      status: 'PAID',
+      razorpay_payment_id,
+      razorpay_order_id,
+      amount: orderContext.total_amount,
+      currency: 'INR',
+      paid_at: new Date().toISOString()
+    };
+
+    NotificationDispatcher.dispatch({
+      userId,
+      title: `Payment Confirmed #${txResult.order.order_number}`,
+      message: `Your payment of ₹${txResult.order.total_amount} was successfully verified via Razorpay (Ref: ${razorpay_payment_id}). Your order is now confirmed!`,
+      type: 'ORDER',
+      referenceId: txResult.order.id,
+      sendEmail: true,
+      isOrderConfirmation: true,
+      orderContext
+    });
+
+    return {
+      success: true,
+      message: 'Payment verified and order confirmed',
+      order: fullOrder || txResult.order
+    };
   }
 }

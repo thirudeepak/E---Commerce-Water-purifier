@@ -9,12 +9,13 @@ import {
   Alert,
   Platform
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { colors, shadows } from '../../src/theme/colors';
 import { useCart } from '../../src/context/CartContext';
 import { useAuth } from '../../src/context/AuthContext';
 import api from '../../src/services/api';
 import { Address } from '../../src/types';
+import { AddressMapPreview, MapLocationEvent } from '../../src/components/AddressMapPreview';
 
 type PaymentMode = 'RAZORPAY_POPUP' | 'RAZORPAY_SIMULATED' | 'COD';
 
@@ -52,6 +53,8 @@ export default function CheckoutScreen() {
   const { items, subtotal, deliveryCharge, totalAmount, clearCart } = useCart();
   const { user } = useAuth();
   const router = useRouter();
+  const params = useLocalSearchParams<{ addressId?: string }>();
+  const requestedAddressId = params.addressId ? Number(params.addressId) : null;
 
   // Preload Razorpay Web SDK on web
   useEffect(() => {
@@ -66,7 +69,10 @@ export default function CheckoutScreen() {
         const res = await api.get('/addresses');
         if (res.data?.success && res.data.data.length > 0) {
           setAddresses(res.data.data);
-          const defaultAddr = res.data.data.find((a: Address) => a.is_default) || res.data.data[0];
+          const matchedRequested = requestedAddressId
+            ? res.data.data.find((a: Address) => a.id === requestedAddressId)
+            : null;
+          const defaultAddr = matchedRequested || res.data.data.find((a: Address) => a.is_default) || res.data.data[0];
           setSelectedAddressId(defaultAddr.id);
         } else {
           // If no address exists, create a default sample delivery address
@@ -292,6 +298,38 @@ export default function CheckoutScreen() {
             </TouchableOpacity>
           ))
         )}
+
+        {(() => {
+          const activeAddr = addresses.find((a) => a.id === selectedAddressId) || addresses[0];
+          if (!activeAddr) return null;
+          return (
+            <AddressMapPreview
+              addressText={`${activeAddr.address_line_1}, ${activeAddr.city}, ${activeAddr.state}, ${activeAddr.pincode}`}
+              fallbackText={`${activeAddr.city}, ${activeAddr.state}, ${activeAddr.pincode}`}
+              latitude={activeAddr.latitude}
+              longitude={activeAddr.longitude}
+              label="Realtime Delivery Location Map"
+              height={175}
+              onLocationChange={async (coords: MapLocationEvent) => {
+                try {
+                  await api.put(`/addresses/${activeAddr.id}`, {
+                    latitude: coords.latitude,
+                    longitude: coords.longitude
+                  });
+                  setAddresses((prev) =>
+                    prev.map((a) =>
+                      a.id === activeAddr.id
+                        ? { ...a, latitude: coords.latitude, longitude: coords.longitude }
+                        : a
+                    )
+                  );
+                } catch (e) {
+                  console.warn('Failed updating address coordinates at checkout', e);
+                }
+              }}
+            />
+          );
+        })()}
 
         {/* Payment Methods Section */}
         <View style={[styles.sectionHeaderRow, { marginTop: 28 }]}>

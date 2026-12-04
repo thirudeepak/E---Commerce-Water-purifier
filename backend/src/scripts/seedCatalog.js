@@ -915,7 +915,121 @@ const PRODUCTS_DATA = [
   }
 ];
 
-async function seedCatalog() {
+export async function seedCatalogData() {
+  console.log('====================================================');
+  console.log('Starting Complete Product Catalog Seeder (50+ Products)...');
+  console.log('====================================================');
+
+  // 1. Seed Categories
+  console.log(`Seeding ${CATEGORIES_DATA.length} Categories...`);
+  const categoryMap = {};
+  for (const catData of CATEGORIES_DATA) {
+    let [cat] = await Category.findOrCreate({
+      where: { slug: catData.slug },
+      defaults: catData
+    });
+    categoryMap[cat.slug] = cat.id;
+  }
+  console.log('Categories seeded successfully.');
+
+  // 2. Seed Brands
+  console.log(`Seeding ${BRANDS_DATA.length} Brands...`);
+  const brandMap = {};
+  for (const brandData of BRANDS_DATA) {
+    let [brand] = await Brand.findOrCreate({
+      where: { name: brandData.name },
+      defaults: brandData
+    });
+    brandMap[brand.name] = brand.id;
+  }
+  console.log('Brands seeded successfully.');
+
+  // 3. Seed 52 Realistic Products
+  console.log(`Seeding ${PRODUCTS_DATA.length} Realistic Products with Attributes...`);
+  let createdCount = 0;
+  let updatedCount = 0;
+
+  for (const p of PRODUCTS_DATA) {
+    const categoryId = categoryMap[p.category_slug];
+    const brandId = brandMap[p.brand_name] || null;
+
+    if (!categoryId) {
+      console.warn(`Category slug "${p.category_slug}" not found for product "${p.name}". Skipping.`);
+      continue;
+    }
+
+    const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
+    let [product, created] = await Product.findOrCreate({
+      where: { sku: p.sku },
+      defaults: {
+        category_id: categoryId,
+        brand_id: brandId,
+        sku: p.sku,
+        name: p.name,
+        slug,
+        description: p.description,
+        retail_price: p.retail_price,
+        dealer_price: p.dealer_price,
+        stock_quantity: p.stock_quantity,
+        product_type: 'PHYSICAL',
+        status: 'ACTIVE',
+        image_url: p.image_url
+      }
+    });
+
+    if (created) {
+      createdCount++;
+    } else {
+      updatedCount++;
+      product.retail_price = p.retail_price;
+      product.dealer_price = p.dealer_price;
+      product.stock_quantity = p.stock_quantity;
+      product.image_url = p.image_url;
+      await product.save();
+    }
+
+    // Add product attributes
+    if (p.attributes && p.attributes.length > 0) {
+      for (const attr of p.attributes) {
+        await ProductAttribute.findOrCreate({
+          where: {
+            product_id: product.id,
+            attribute_name: attr.name
+          },
+          defaults: {
+            product_id: product.id,
+            attribute_name: attr.name,
+            attribute_value: attr.value
+          }
+        });
+      }
+    }
+
+    // Add default gallery image entry
+    await ProductImage.findOrCreate({
+      where: {
+        product_id: product.id,
+        image_url: p.image_url
+      },
+      defaults: {
+        product_id: product.id,
+        image_url: p.image_url,
+        sort_order: 1
+      }
+    });
+  }
+
+  return {
+    totalProducts: PRODUCTS_DATA.length,
+    createdCount,
+    updatedCount,
+    categoriesCount: CATEGORIES_DATA.length,
+    brandsCount: BRANDS_DATA.length
+  };
+}
+
+async function runCatalogCLI() {
   console.log('====================================================');
   console.log('Starting Complete Product Catalog Seeder (50+ Products)...');
   console.log('====================================================');
@@ -925,111 +1039,13 @@ async function seedCatalog() {
     await verifyConnection();
     await initializeSchema();
 
-    // 1. Seed Categories
-    console.log(`Seeding ${CATEGORIES_DATA.length} Categories...`);
-    const categoryMap = {};
-    for (const catData of CATEGORIES_DATA) {
-      let [cat] = await Category.findOrCreate({
-        where: { slug: catData.slug },
-        defaults: catData
-      });
-      categoryMap[cat.slug] = cat.id;
-    }
-    console.log('Categories seeded successfully.');
-
-    // 2. Seed Brands
-    console.log(`Seeding ${BRANDS_DATA.length} Brands...`);
-    const brandMap = {};
-    for (const brandData of BRANDS_DATA) {
-      let [brand] = await Brand.findOrCreate({
-        where: { name: brandData.name },
-        defaults: brandData
-      });
-      brandMap[brand.name] = brand.id;
-    }
-    console.log('Brands seeded successfully.');
-
-    // 3. Seed 52 Realistic Products
-    console.log(`Seeding ${PRODUCTS_DATA.length} Realistic Products with Attributes...`);
-    let createdCount = 0;
-    let updatedCount = 0;
-
-    for (const p of PRODUCTS_DATA) {
-      const categoryId = categoryMap[p.category_slug];
-      const brandId = brandMap[p.brand_name] || null;
-
-      if (!categoryId) {
-        console.warn(`Category slug "${p.category_slug}" not found for product "${p.name}". Skipping.`);
-        continue;
-      }
-
-      const slug = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-
-      let [product, created] = await Product.findOrCreate({
-        where: { sku: p.sku },
-        defaults: {
-          category_id: categoryId,
-          brand_id: brandId,
-          sku: p.sku,
-          name: p.name,
-          slug,
-          description: p.description,
-          retail_price: p.retail_price,
-          dealer_price: p.dealer_price,
-          stock_quantity: p.stock_quantity,
-          product_type: 'PHYSICAL',
-          status: 'ACTIVE',
-          image_url: p.image_url
-        }
-      });
-
-      if (created) {
-        createdCount++;
-      } else {
-        updatedCount++;
-        product.retail_price = p.retail_price;
-        product.dealer_price = p.dealer_price;
-        product.stock_quantity = p.stock_quantity;
-        product.image_url = p.image_url;
-        await product.save();
-      }
-
-      // Add product attributes
-      if (p.attributes && p.attributes.length > 0) {
-        for (const attr of p.attributes) {
-          await ProductAttribute.findOrCreate({
-            where: {
-              product_id: product.id,
-              attribute_name: attr.name
-            },
-            defaults: {
-              product_id: product.id,
-              attribute_name: attr.name,
-              attribute_value: attr.value
-            }
-          });
-        }
-      }
-
-      // Add default gallery image entry
-      await ProductImage.findOrCreate({
-        where: {
-          product_id: product.id,
-          image_url: p.image_url
-        },
-        defaults: {
-          product_id: product.id,
-          image_url: p.image_url,
-          sort_order: 1
-        }
-      });
-    }
+    const stats = await seedCatalogData();
 
     console.log('====================================================');
     console.log(`Product Catalog Seeding Completed!`);
-    console.log(`Total Products in Catalog: ${PRODUCTS_DATA.length}`);
-    console.log(`New Products Created: ${createdCount}`);
-    console.log(`Existing Products Updated: ${updatedCount}`);
+    console.log(`Total Products in Catalog: ${stats.totalProducts}`);
+    console.log(`New Products Created: ${stats.createdCount}`);
+    console.log(`Existing Products Updated: ${stats.updatedCount}`);
     console.log('====================================================');
 
     await sequelize.close();
@@ -1040,4 +1056,7 @@ async function seedCatalog() {
   }
 }
 
-seedCatalog();
+// Execute CLI run if script is directly executed
+if (process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('src/scripts/seedCatalog.js')) {
+  runCatalogCLI();
+}

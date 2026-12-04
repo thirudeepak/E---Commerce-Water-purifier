@@ -26,4 +26,8 @@ router.patch('/customers/:id/status', AdminController.updateCustomerStatus);
 router.patch('/customers/:id/hold-services', AdminController.holdCustomerServices);
 router.delete('/customers/:id', AdminController.deleteCustomer);
 
+// System Seeding (Live Database)
+router.post('/seed/catalog', AdminController.seedCatalog);
+router.post('/seed/admin', AdminController.seedAdmin);
+
 export default router;

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,15 +6,204 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  Platform
+  Platform,
+  TextInput,
+  ActivityIndicator
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { colors, shadows } from '../../src/theme/colors';
 import { useAuth } from '../../src/context/AuthContext';
+import api from '../../src/services/api';
+import { Address } from '../../src/types';
+import { AddressMapPreview, MapLocationEvent } from '../../src/components/AddressMapPreview';
 
 export default function CustomerProfileScreen() {
   const { user, logout } = useAuth();
   const router = useRouter();
+
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<number | null>(null);
+  const [addrLoading, setAddrLoading] = useState(false);
+
+  // Add / Edit Address Form state
+  const [showAddrForm, setShowAddrForm] = useState(false);
+  const [editingAddrId, setEditingAddrId] = useState<number | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [pincode, setPincode] = useState('');
+  const [formLat, setFormLat] = useState<number | null>(null);
+  const [formLon, setFormLon] = useState<number | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [savingAddr, setSavingAddr] = useState(false);
+
+  const loadAddresses = useCallback(async () => {
+    if (!user) return;
+    setAddrLoading(true);
+    try {
+      const res = await api.get('/addresses');
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        setAddresses(res.data.data);
+        if (res.data.data.length > 0) {
+          const def = res.data.data.find((a: Address) => a.is_default) || res.data.data[0];
+          setSelectedAddressId((prev) =>
+            prev && res.data.data.some((a: Address) => a.id === prev) ? prev : def.id
+          );
+        }
+      }
+    } catch (e) {
+      console.warn('Failed loading addresses on profile', e);
+    } finally {
+      setAddrLoading(false);
+    }
+  }, [user]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadAddresses();
+    }, [loadAddresses])
+  );
+
+  const activeAddress = addresses.find((a) => a.id === selectedAddressId) || addresses[0] || null;
+
+  const openAddForm = () => {
+    setEditingAddrId(null);
+    setFullName(user?.name || '');
+    setPhone(user?.phone || '');
+    setAddressLine1('');
+    setCity('');
+    setStateName('');
+    setPincode('');
+    setFormLat(null);
+    setFormLon(null);
+    setShowAddrForm(true);
+  };
+
+  const openEditForm = (addr: Address) => {
+    setEditingAddrId(addr.id);
+    setFullName(addr.full_name || user?.name || '');
+    setPhone(addr.phone || user?.phone || '');
+    setAddressLine1(addr.address_line_1 || '');
+    setCity(addr.city || '');
+    setStateName(addr.state || '');
+    setPincode(addr.pincode || '');
+    setFormLat(addr.latitude ? Number(addr.latitude) : null);
+    setFormLon(addr.longitude ? Number(addr.longitude) : null);
+    setShowAddrForm(true);
+  };
+
+  const handleDetectFormGps = () => {
+    const geo = typeof navigator !== 'undefined' ? navigator.geolocation : undefined;
+    if (!geo || typeof geo.getCurrentPosition !== 'function') {
+      const msg = 'Live GPS is not available on this device/browser.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('GPS Unavailable', msg);
+      return;
+    }
+
+    setGpsLoading(true);
+    geo.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        setFormLat(lat);
+        setFormLon(lon);
+        try {
+          const revRes = await api.post('/addresses/reverse-geocode', {
+            latitude: lat,
+            longitude: lon
+          });
+          if (revRes.data?.success && revRes.data.data) {
+            const g = revRes.data.data;
+            if (g.address_line_1) setAddressLine1(g.address_line_1);
+            if (g.city) setCity(g.city);
+            if (g.state) setStateName(g.state);
+            if (g.pincode) setPincode(g.pincode);
+          }
+        } catch (e) {
+          console.warn('Reverse geocode warning in profile form', e);
+        } finally {
+          setGpsLoading(false);
+        }
+      },
+      () => {
+        setGpsLoading(false);
+        const msg = 'Please allow location permission to auto-fill from GPS.';
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Location Permission', msg);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+    );
+  };
+
+  const handleActiveMapLocationChange = useCallback(
+    async (coords: MapLocationEvent) => {
+      if (!activeAddress) return;
+      try {
+        await api.put(`/addresses/${activeAddress.id}`, {
+          latitude: coords.latitude,
+          longitude: coords.longitude
+        });
+        setAddresses((prev) =>
+          prev.map((a) =>
+            a.id === activeAddress.id
+              ? { ...a, latitude: coords.latitude, longitude: coords.longitude }
+              : a
+          )
+        );
+      } catch (e) {
+        console.warn('Failed updating address pin on profile', e);
+      }
+    },
+    [activeAddress]
+  );
+
+  const handleSaveAddress = async () => {
+    if (!addressLine1.trim() || !city.trim() || !stateName.trim() || !pincode.trim()) {
+      const msg = 'Please enter street address, city, state, and pincode.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Required Fields', msg);
+      return;
+    }
+
+    setSavingAddr(true);
+    try {
+      const payload: Record<string, any> = {
+        full_name: (fullName || user?.name || 'Customer').trim(),
+        phone: (phone || user?.phone || '9999999999').trim(),
+        address_line_1: addressLine1.trim(),
+        city: city.trim(),
+        state: stateName.trim(),
+        pincode: pincode.trim(),
+        is_default: true
+      };
+      if (formLat !== null && formLon !== null) {
+        payload.latitude = formLat;
+        payload.longitude = formLon;
+      }
+
+      const res = editingAddrId
+        ? await api.put(`/addresses/${editingAddrId}`, payload)
+        : await api.post('/addresses', payload);
+
+      if (res.data?.success) {
+        setShowAddrForm(false);
+        setEditingAddrId(null);
+        await loadAddresses();
+        if (res.data.data?.id) {
+          setSelectedAddressId(res.data.data.id);
+        }
+      }
+    } catch (err: any) {
+      const msg = err.message || 'Failed saving address.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Error', msg);
+    } finally {
+      setSavingAddr(false);
+    }
+  };
 
   const handleLogout = async () => {
     const doLogout = async () => {
@@ -66,6 +255,191 @@ export default function CustomerProfileScreen() {
           </>
         )}
       </View>
+
+      {/* Saved Address & Live Geoapify Map Section */}
+      {user && (
+        <View style={styles.addressSection}>
+          <View style={styles.addressHeaderRow}>
+            <Text style={styles.sectionHeader}>My Saved Address & Map</Text>
+            <TouchableOpacity onPress={openAddForm} style={styles.addAddrBtn}>
+              <Text style={styles.addAddrBtnText}>+ Add Address</Text>
+            </TouchableOpacity>
+          </View>
+
+          {showAddrForm ? (
+            <View style={styles.addrFormCard}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <Text style={[styles.addrFormTitle, { marginBottom: 0 }]}>
+                  {editingAddrId ? 'Update Address' : 'Add Delivery Address'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.addAddrBtn}
+                  onPress={handleDetectFormGps}
+                  disabled={gpsLoading}
+                >
+                  <Text style={styles.addAddrBtnText}>
+                    {gpsLoading ? 'Locating...' : '📡 Auto-Fill Live GPS'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <TextInput
+                style={styles.addrInput}
+                placeholder="Full Name"
+                placeholderTextColor={colors.textMuted}
+                value={fullName}
+                onChangeText={setFullName}
+              />
+              <TextInput
+                style={styles.addrInput}
+                placeholder="Phone Number"
+                placeholderTextColor={colors.textMuted}
+                value={phone}
+                onChangeText={setPhone}
+                keyboardType="phone-pad"
+              />
+              <TextInput
+                style={styles.addrInput}
+                placeholder="Street / Door No. / Landmark *"
+                placeholderTextColor={colors.textMuted}
+                value={addressLine1}
+                onChangeText={setAddressLine1}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={[styles.addrInput, { flex: 1 }]}
+                  placeholder="City *"
+                  placeholderTextColor={colors.textMuted}
+                  value={city}
+                  onChangeText={setCity}
+                />
+                <TextInput
+                  style={[styles.addrInput, { flex: 1 }]}
+                  placeholder="State *"
+                  placeholderTextColor={colors.textMuted}
+                  value={stateName}
+                  onChangeText={setStateName}
+                />
+              </View>
+              <TextInput
+                style={styles.addrInput}
+                placeholder="Pincode *"
+                placeholderTextColor={colors.textMuted}
+                value={pincode}
+                onChangeText={setPincode}
+                keyboardType="numeric"
+              />
+
+              {(formLat !== null && formLon !== null) || (city.trim() && stateName.trim()) ? (
+                <AddressMapPreview
+                  addressText={[addressLine1, city, stateName, pincode].filter(Boolean).join(', ')}
+                  fallbackText={[city, stateName, pincode].filter(Boolean).join(', ')}
+                  latitude={formLat}
+                  longitude={formLon}
+                  label="Adjust Pin on Live Map"
+                  height={160}
+                  onLocationChange={(c) => {
+                    setFormLat(c.latitude);
+                    setFormLon(c.longitude);
+                  }}
+                />
+              ) : null}
+
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
+                <TouchableOpacity
+                  style={styles.cancelFormBtn}
+                  onPress={() => {
+                    setShowAddrForm(false);
+                    setEditingAddrId(null);
+                  }}
+                >
+                  <Text style={styles.cancelFormText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.saveFormBtn}
+                  onPress={handleSaveAddress}
+                  disabled={savingAddr}
+                >
+                  {savingAddr ? (
+                    <ActivityIndicator color="#ffffff" size="small" />
+                  ) : (
+                    <Text style={styles.saveFormText}>Save & Pin on Map</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : addrLoading ? (
+            <View style={styles.addressCard}>
+              <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : activeAddress ? (
+            <View style={styles.addressCard}>
+              {addresses.length > 1 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                  {addresses.map((addr, idx) => (
+                    <TouchableOpacity
+                      key={addr.id}
+                      onPress={() => setSelectedAddressId(addr.id)}
+                      style={[
+                        styles.addrTabPill,
+                        addr.id === activeAddress.id && styles.addrTabPillActive
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.addrTabPillText,
+                          addr.id === activeAddress.id && styles.addrTabPillTextActive
+                        ]}
+                      >
+                        Address #{idx + 1} {addr.is_default ? '(Default)' : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
+              <View style={styles.addrTopRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addrName}>
+                    {activeAddress.full_name} • {activeAddress.phone}
+                  </Text>
+                  <Text style={styles.addrFullText}>
+                    {activeAddress.address_line_1}
+                    {activeAddress.address_line_2 ? `, ${activeAddress.address_line_2}` : ''},{' '}
+                    {activeAddress.city}, {activeAddress.state} - {activeAddress.pincode}
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.editAddrBtn}
+                  onPress={() => openEditForm(activeAddress)}
+                >
+                  <Text style={styles.editAddrBtnText}>Edit</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Realtime Map Directly Below Customer Address */}
+              <AddressMapPreview
+                addressText={`${activeAddress.address_line_1}, ${activeAddress.city}, ${activeAddress.state}, ${activeAddress.pincode}`}
+                fallbackText={`${activeAddress.city}, ${activeAddress.state}, ${activeAddress.pincode}`}
+                latitude={activeAddress.latitude}
+                longitude={activeAddress.longitude}
+                label="Realtime Customer Address Map"
+                accentColor={colors.primary}
+                onLocationChange={handleActiveMapLocationChange}
+              />
+            </View>
+          ) : (
+            <View style={styles.emptyAddressCard}>
+              <Text style={styles.emptyAddrText}>
+                No address saved yet. Add your address to see it pinned on Geoapify Maps.
+              </Text>
+              <TouchableOpacity style={styles.addFirstBtn} onPress={openAddForm}>
+                <Text style={styles.addFirstBtnText}>+ Add Address Now</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      )}
 
       {/* Menu Section */}
       <View style={styles.menuSection}>
@@ -230,6 +604,154 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontWeight: '800',
     fontSize: 13
+  },
+  addressSection: {
+    paddingHorizontal: 16,
+    paddingTop: 18
+  },
+  addressHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8
+  },
+  addAddrBtn: {
+    backgroundColor: '#e0f2fe',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8
+  },
+  addAddrBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: colors.primaryDeep
+  },
+  addressCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    ...shadows.sm
+  },
+  addrTabPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#f1f5f9',
+    marginRight: 8
+  },
+  addrTabPillActive: {
+    backgroundColor: colors.primary
+  },
+  addrTabPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textSecondary
+  },
+  addrTabPillTextActive: {
+    color: '#ffffff'
+  },
+  addrTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10
+  },
+  addrName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.text
+  },
+  addrFullText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 3,
+    lineHeight: 18
+  },
+  editAddrBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    backgroundColor: '#f8fafc'
+  },
+  editAddrBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.text
+  },
+  emptyAddressCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    alignItems: 'center'
+  },
+  emptyAddrText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: 10
+  },
+  addFirstBtn: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10
+  },
+  addFirstBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700'
+  },
+  addrFormCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#bae6fd'
+  },
+  addrFormTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: colors.text,
+    marginBottom: 10
+  },
+  addrInput: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    color: colors.text,
+    marginBottom: 8
+  },
+  cancelFormBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: '#f1f5f9'
+  },
+  cancelFormText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary
+  },
+  saveFormBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: colors.primary
+  },
+  saveFormText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#ffffff'
   },
   menuSection: {
     padding: 16,

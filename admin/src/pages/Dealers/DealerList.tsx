@@ -3,6 +3,7 @@ import { CheckCircle, XCircle, Building2, Phone, Mail, MapPin, FileText } from '
 import api from '../../services/api';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Pagination } from '../../components/Pagination';
+import { AddressMapCard } from '../../components/AddressMapCard';
 
 interface Dealer {
   id: number;
@@ -176,6 +177,15 @@ export const DealerList: React.FC = () => {
                   <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                   <span>{d.business_address}, {d.city}, {d.state} - {d.pincode}</span>
                 </div>
+
+                {d.business_address && (
+                  <AddressMapCard
+                    addressText={`${d.business_address}, ${d.city}, ${d.state}, ${d.pincode}`}
+                    fallbackText={`${d.city}, ${d.state}, ${d.pincode}`}
+                    title="Dealer Business Location"
+                    height={145}
+                  />
+                )}
 
                 {d.rejection_reason && (
                   <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg">

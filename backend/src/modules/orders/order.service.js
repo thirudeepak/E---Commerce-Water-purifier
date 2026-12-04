@@ -7,6 +7,7 @@ import {
   Cart,
   CartItem,
   Product,
+  ProductImage,
   Address,
   User,
   DealerProfile
@@ -214,14 +215,55 @@ export class OrderService {
         }
       }
 
+      const fullOrder = await Order.findByPk(order.id, {
+        include: [
+          {
+            model: OrderItem,
+            as: 'items',
+            include: [
+              {
+                model: Product,
+                as: 'product',
+                attributes: ['id', 'name', 'image_url'],
+                include: [{ model: ProductImage, as: 'images', attributes: ['image_url', 'sort_order'] }]
+              }
+            ]
+          },
+          { model: Address, as: 'shipping_address' },
+          { model: Payment, as: 'payments' }
+        ],
+        transaction: t
+      });
+
+      const orderContext = fullOrder ? fullOrder.toJSON() : order.toJSON();
+      orderContext.payment_provider = payment_provider;
+      if (isCod) {
+        orderContext.payment_details = {
+          provider: 'COD',
+          method_label: 'Cash on Delivery (COD)',
+          status: 'PENDING',
+          razorpay_payment_id: null,
+          razorpay_order_id: null,
+          amount: orderContext.total_amount,
+          currency: 'INR',
+          paid_at: null
+        };
+      }
+
       // 11. Async Notification Dispatch & Realtime Firestore sync
+      // Only dispatch order confirmation email immediately for COD orders;
+      // Razorpay orders send confirmation email after successful Razorpay payment verification.
       NotificationDispatcher.dispatch({
         userId,
-        title: `Order Placed #${order.order_number}`,
-        message: `Your order for ₹${order.total_amount} has been received. Complete test payment to confirm.`,
+        title: isCod ? `Order Confirmed #${order.order_number}` : `Order Initiated #${order.order_number}`,
+        message: isCod
+          ? `Your Cash on Delivery order for ₹${order.total_amount} has been confirmed!`
+          : `Order #${order.order_number} created for ₹${order.total_amount}. Complete Razorpay payment to confirm.`,
         type: 'ORDER',
         referenceId: order.id,
-        orderContext: order
+        sendEmail: isCod,
+        isOrderConfirmation: isCod,
+        orderContext
       });
 
       // Realtime Admin Activity & Inventory Updates
@@ -249,13 +291,7 @@ export class OrderService {
         }).catch(err => console.warn('Inventory sync error:', err.message));
       }
 
-      return await Order.findByPk(order.id, {
-        include: [
-          { model: OrderItem, as: 'items' },
-          { model: Address, as: 'shipping_address' }
-        ],
-        transaction: t
-      });
+      return fullOrder;
     });
   }
 

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import api from '../../services/api';
 import { Pagination } from '../../components/Pagination';
+import { AddressMapCard } from '../../components/AddressMapCard';
 
 interface CustomerAddress {
   id: number;
@@ -30,6 +31,8 @@ interface CustomerAddress {
   city: string;
   state: string;
   pincode: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
   is_default: boolean;
 }
 
@@ -556,6 +559,14 @@ export const CustomerList: React.FC = () => {
                     <div className="text-xs text-slate-600 space-y-1">
                       <p className="font-semibold text-slate-800">{viewingCustomer.addresses[0].address_line_1}</p>
                       <p>{viewingCustomer.addresses[0].city}, {viewingCustomer.addresses[0].state} - {viewingCustomer.addresses[0].pincode}</p>
+                      <AddressMapCard
+                        addressText={`${viewingCustomer.addresses[0].address_line_1}, ${viewingCustomer.addresses[0].city}, ${viewingCustomer.addresses[0].state}, ${viewingCustomer.addresses[0].pincode}`}
+                        fallbackText={`${viewingCustomer.addresses[0].city}, ${viewingCustomer.addresses[0].state}, ${viewingCustomer.addresses[0].pincode}`}
+                        latitude={viewingCustomer.addresses[0].latitude}
+                        longitude={viewingCustomer.addresses[0].longitude}
+                        title="Customer Address Map"
+                        height={145}
+                      />
                     </div>
                   ) : (
                     <p className="text-xs text-slate-400 italic">No delivery addresses saved yet.</p>

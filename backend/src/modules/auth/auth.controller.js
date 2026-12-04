@@ -70,4 +70,21 @@ export class AuthController {
       next(error);
     }
   }
+
+  /**
+   * PUT /api/users/me/dealer-address
+   * Allows a dealer to update their business address.
+   */
+  static async updateDealerAddress(req, res, next) {
+    try {
+      const updated = await AuthService.updateDealerAddress(req.user.id, req.body);
+      return res.status(200).json({
+        success: true,
+        message: 'Dealer business address updated successfully',
+        data: updated
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

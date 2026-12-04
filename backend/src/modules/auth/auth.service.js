@@ -197,4 +197,22 @@ export class AuthService {
       ]
     });
   }
+
+  /**
+   * Updates authenticated dealer's business address in their profile.
+   */
+  static async updateDealerAddress(userId, { business_address, city, state, pincode }) {
+    const dealerProfile = await DealerProfile.findOne({ where: { user_id: userId } });
+    if (!dealerProfile) {
+      throw new Error('Dealer profile not found for this account.');
+    }
+
+    if (business_address) dealerProfile.business_address = business_address.trim();
+    if (city) dealerProfile.city = city.trim();
+    if (state) dealerProfile.state = state.trim();
+    if (pincode) dealerProfile.pincode = pincode.trim();
+
+    await dealerProfile.save();
+    return dealerProfile;
+  }
 }

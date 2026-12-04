@@ -21,11 +21,16 @@ import notificationRoutes from './modules/notifications/notification.routes.js';
 import serviceRoutes from './modules/services/service.routes.js';
 import marketingRoutes from './modules/marketing/marketing.routes.js';
 import realtimeRoutes from './modules/realtime/realtime.routes.js';
+import mapsRoutes from './modules/maps/maps.routes.js';
 
 const app = express();
 
-// Security HTTP headers
-app.use(helmet());
+// Security HTTP headers (allow cross-origin embedding for map/media assets)
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+  })
+);
 
 // Cross-Origin Resource Sharing
 app.use(
@@ -85,6 +90,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/services', serviceRoutes);
 app.use('/api/admin/marketing', marketingRoutes);
 app.use('/api/realtime', realtimeRoutes);
+app.use('/api/maps', mapsRoutes);
 
 // 404 Route Handler
 app.use('*', (req, res) => {

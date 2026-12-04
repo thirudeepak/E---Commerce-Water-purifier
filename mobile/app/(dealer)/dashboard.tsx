@@ -1,20 +1,70 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
-  Alert
+  Alert,
+  TextInput,
+  ActivityIndicator,
+  Platform
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { colors } from '../../src/theme/colors';
 import { subscribeToDealerUpdates } from '../../src/firebase/firestore';
+import api from '../../src/services/api';
+import { AddressMapPreview } from '../../src/components/AddressMapPreview';
 
 export default function DealerDashboardScreen() {
   const { user, dealerProfile, logout, refreshProfile } = useAuth();
   const router = useRouter();
+
+  const [editingAddress, setEditingAddress] = useState(false);
+  const [businessAddress, setBusinessAddress] = useState(dealerProfile?.business_address || '');
+  const [city, setCity] = useState(dealerProfile?.city || '');
+  const [stateName, setStateName] = useState(dealerProfile?.state || '');
+  const [pincode, setPincode] = useState(dealerProfile?.pincode || '');
+  const [savingAddr, setSavingAddr] = useState(false);
+
+  useEffect(() => {
+    if (dealerProfile) {
+      setBusinessAddress(dealerProfile.business_address || '');
+      setCity(dealerProfile.city || '');
+      setStateName(dealerProfile.state || '');
+      setPincode(dealerProfile.pincode || '');
+    }
+  }, [dealerProfile]);
+
+  const handleSaveDealerAddress = async () => {
+    if (!businessAddress.trim() || !city.trim() || !stateName.trim() || !pincode.trim()) {
+      const msg = 'Please complete business street address, city, state, and pincode.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Required Fields', msg);
+      return;
+    }
+
+    setSavingAddr(true);
+    try {
+      const res = await api.put('/users/me/dealer-address', {
+        business_address: businessAddress.trim(),
+        city: city.trim(),
+        state: stateName.trim(),
+        pincode: pincode.trim()
+      });
+      if (res.data?.success) {
+        await refreshProfile();
+        setEditingAddress(false);
+      }
+    } catch (err: any) {
+      const msg = err.message || 'Failed updating business address.';
+      if (Platform.OS === 'web') window.alert(msg);
+      else Alert.alert('Error', msg);
+    } finally {
+      setSavingAddr(false);
+    }
+  };
 
   // Listen to realtime dealer approval status updates from Firestore
   useEffect(() => {
@@ -105,7 +155,17 @@ export default function DealerDashboardScreen() {
 
       {/* Business Details Card */}
       <View style={styles.detailsCard}>
-        <Text style={styles.detailsTitle}>Business Profile</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <Text style={[styles.detailsTitle, { marginBottom: 0 }]}>Business Profile</Text>
+          {dealerProfile && !editingAddress && (
+            <TouchableOpacity
+              onPress={() => setEditingAddress(true)}
+              style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.wholesaleBg }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.wholesale }}>Edit Address</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
         <View style={styles.detailRow}>
           <Text style={styles.detailKey}>Owner / Contact:</Text>
@@ -128,6 +188,64 @@ export default function DealerDashboardScreen() {
             {dealerProfile ? `${dealerProfile.business_address}, ${dealerProfile.city}, ${dealerProfile.state} - ${dealerProfile.pincode}` : 'Pending'}
           </Text>
         </View>
+
+        {editingAddress ? (
+          <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e2e8f0' }}>
+            <TextInput
+              style={styles.addrInput}
+              placeholder="Business Street Address"
+              value={businessAddress}
+              onChangeText={setBusinessAddress}
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                style={[styles.addrInput, { flex: 1 }]}
+                placeholder="City"
+                value={city}
+                onChangeText={setCity}
+              />
+              <TextInput
+                style={[styles.addrInput, { flex: 1 }]}
+                placeholder="State"
+                value={stateName}
+                onChangeText={setStateName}
+              />
+            </View>
+            <TextInput
+              style={styles.addrInput}
+              placeholder="Pincode"
+              value={pincode}
+              onChangeText={setPincode}
+              keyboardType="numeric"
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+              <TouchableOpacity
+                style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#f1f5f9' }}
+                onPress={() => setEditingAddress(false)}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ paddingHorizontal: 16, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.wholesale }}
+                onPress={handleSaveDealerAddress}
+                disabled={savingAddr}
+              >
+                {savingAddr ? (
+                  <ActivityIndicator color="#ffffff" size="small" />
+                ) : (
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#ffffff' }}>Save Address</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : dealerProfile?.business_address ? (
+          <AddressMapPreview
+            addressText={`${dealerProfile.business_address}, ${dealerProfile.city}, ${dealerProfile.state}, ${dealerProfile.pincode}`}
+            fallbackText={`${dealerProfile.city}, ${dealerProfile.state}, ${dealerProfile.pincode}`}
+            label="Business Location Map"
+            accentColor={colors.wholesale}
+          />
+        ) : null}
       </View>
 
       {/* Quick Action Navigation */}
@@ -325,5 +443,16 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 14,
     fontWeight: '600'
+  },
+  addrInput: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: colors.text,
+    marginBottom: 8
   }
 });

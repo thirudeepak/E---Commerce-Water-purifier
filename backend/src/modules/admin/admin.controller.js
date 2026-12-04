@@ -472,4 +472,45 @@ export class AdminController {
       next(error);
     }
   }
+
+  /**
+   * POST /api/admin/seed/catalog
+   * Seeds full product catalog (50+ products, categories, brands) on live database.
+   */
+  static async seedCatalog(req, res, next) {
+    try {
+      const { seedCatalogData } = await import('../../scripts/seedCatalog.js');
+      const stats = await seedCatalogData();
+      return res.status(200).json({
+        success: true,
+        message: 'Product catalog seeded successfully on live database.',
+        data: stats
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/admin/seed/admin
+   * Seeds or verifies the master admin account on live database.
+   */
+  static async seedAdmin(req, res, next) {
+    try {
+      const { ensureAdminSeed } = await import('../../scripts/seedAdmin.js');
+      const adminUser = await ensureAdminSeed();
+      return res.status(200).json({
+        success: true,
+        message: 'Admin account seeded/verified successfully on live database.',
+        data: {
+          id: adminUser.id,
+          email: adminUser.email,
+          role: adminUser.role,
+          status: adminUser.status
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
